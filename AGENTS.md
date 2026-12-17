@@ -39,6 +39,23 @@ are required; validation runs in pinned container images.
   structure, frontmatter, catalog membership, manifests, ownership, and files.
 - `task eval`: run deterministic checks against checked-in skill assets. This is
   not a live model evaluation.
+- `task discovery:check`: validate skill-discovery datasets
+  (`evals/<skill-id>/discovery.json`) offline — schema, catalog ids, staleness
+  warnings — and self-test the discovery grader. Runs in `task ci`.
+- `task eval:discovery`: opt-in live skill-discovery (routing) evaluation. It
+  runs dataset prompts through Claude Code or Codex and grades skill
+  invocation deterministically from transcripts (no LLM judge). Same
+  credential needs as `task eval:judge`. Filter with
+  `task eval:discovery -- --agent codex --skill <id>`. Stale cases are
+  refused until re-reviewed.
+- `task eval:judge`: opt-in live model evaluation. It runs the prompts in
+  `evals/<skill>/<skill>.md` through Claude Code or Codex and grades them with
+  an LLM judge; see
+  [evals/README.md](evals/README.md#llm-as-judge-evaluations). Filter with
+  `task eval:judge -- --skill <id> [--prompt N]`. It needs `claude` or `codex`,
+  a Docker AI Gateway token (read from Docker Desktop locally, minted from Hub
+  credentials in CI; no `ANTHROPIC_API_KEY`), and an authenticated `sbx` for
+  sandbox skills. Runs separately from offline `task`/`task ci`.
 - `task links`: check local Markdown destinations and heading anchors.
 - `task links:external`: opt-in live HTTPS link check; runs separately from
   offline `task`/`task ci` in a pinned container.
@@ -47,6 +64,9 @@ are required; validation runs in pinned container images.
 - `task images:check`: opt-in live public image tag and linux/amd64 plus
   linux/arm64 check; it does not run in offline `task ci`.
 - `task catalog`: regenerate all files derived from `catalog.yaml`.
+- `task claude:build` / `task claude:validate`: build the Claude plugin
+  directory package into `dist/claude-plugin` and validate it as the directory
+  reads it (`validate` needs `claude` on PATH).
 - `task catalog:check`: verify generated catalog files are current without
   changing them.
 - `task release:prepare VERSION=X.Y.Z`: validate a strictly increasing
@@ -69,8 +89,11 @@ Keep these repository-wide contracts intact:
   entry, and every catalog path exists.
 - Each skill contains `SKILL.md`, `skill.yaml`, and `agents/openai.yaml`; IDs and
   versions agree with the catalog and required metadata is present.
-- Every catalogued skill has `evals/<skill-id>.md` and specific skill plus eval
-  ownership rules in `.github/CODEOWNERS`.
+- Every catalogued skill has an `evals/<skill-id>/<skill-id>.md` runbook and no
+  `skills/<skill-id>/evals/` directory: everything under a skill directory is
+  installed by `npx skills add` and scanned by skills.sh audits, so grading
+  runbooks stay outside it. Specific `.github/CODEOWNERS` rules give the skill
+  directory and its `evals/<skill-id>/` directory the same owners.
 - Every skill includes the required sections enforced by `scripts/validate.py`,
   uses only supported top-level frontmatter fields, and keeps `SKILL.md` at or
   below 500 lines.
@@ -78,6 +101,12 @@ Keep these repository-wide contracts intact:
   secret, unsafe-command, insecure-URL, symlink, file-mode, and file-size checks.
 - Discovery symlinks resolve to `skills/`, and `CLAUDE.md` resolves to
   `AGENTS.md`.
+- The Claude plugin directory reads only the package that
+  `scripts/claude_plugin.py` builds and the `Claude plugin` workflow publishes
+  to the root of the `claude-plugin` branch. Keep its file rules in that
+  builder rather than constraining `skills/` or the repository. The package
+  omits `evals/` and `scripts/`, so a skill that mentions a script also
+  documents the commands to run without it. Never edit that branch by hand.
 - Files under `references/`, `assets/`, `checks/`, and `scripts/` are referenced
   from that skill's `SKILL.md`; referenced files exist.
 - Compose YAML assets under `skills/*/assets/` parse cleanly and avoid literal
@@ -111,14 +140,20 @@ For a new skill:
 1. Create `skills/<skill-id>/` following a neighboring skill's structure.
 2. Add matching `SKILL.md`, `skill.yaml`, and `agents/openai.yaml` metadata.
 3. Register the skill's product, version, and status in `catalog.yaml`.
-4. Add its runbook to `evals/<skill-id>.md`.
-5. Add specific `.github/CODEOWNERS` rules for both the skill and runbook.
+4. Add its runbook to `evals/<skill-id>/<skill-id>.md`.
+5. Add specific `.github/CODEOWNERS` rules giving the skill directory and its
+   `evals/<skill-id>/` directory the same owners.
 6. Add or update focused assets, checks, references, and validator tests.
 7. Run `task catalog`, review every generated change, then run `task`.
 
 For an existing skill, preserve its metadata and section structure, update its
 runbook and checks when behavior changes, and increase the synchronized catalog
-and `skill.yaml` versions for every change under its directory.
+and `skill.yaml` versions for every change under its directory. A change to a
+skill's frontmatter `description` or its "When to use" / "When not to use"
+sections changes the routing contract: review that skill's
+`evals/<skill-id>/discovery.json` cases in the same pull request, updating
+`description_sha256` and any quoted `exclusion_text`, and amend or remove cases
+whose boundary moved (`task discovery:check` lists the stale cases).
 
 ## Script contract
 

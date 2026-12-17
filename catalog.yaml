@@ -101,7 +101,7 @@ products:
     repo: https://github.com/docker/compose
   - id: docker-sandboxes
     name: Docker Sandboxes
-    description: Run AI coding agents in isolated microVMs with the sbx CLI, including network policy, credentials, environments, and kits.
+    description: Run AI coding agents in isolated microVMs with the sbx CLI, including network policy, credentials, and kits.
     docs: https://docs.docker.com/ai/sandboxes/
   - id: docker-agent
     name: Docker Agent
@@ -116,60 +116,55 @@ skills:
   - id: docker-project-foundations
     product: docker-build
     path: skills/docker-project-foundations
-    version: 0.2.2
+    version: 0.2.5
     status: stable
   - id: docker-build-strategies
     product: docker-build
     path: skills/docker-build-strategies
-    version: 0.1.4
+    version: 0.1.6
     status: stable
   - id: docker-compose-patterns
     product: docker-compose
     path: skills/docker-compose-patterns
-    version: 0.1.3
+    version: 0.1.4
     status: stable
   - id: docker-sandboxes-lifecycle
     product: docker-sandboxes
     path: skills/docker-sandboxes-lifecycle
-    version: 0.1.0
+    version: 0.1.3
     status: stable
   - id: docker-sandboxes-network-credentials
     product: docker-sandboxes
     path: skills/docker-sandboxes-network-credentials
-    version: 0.1.0
+    version: 0.2.2
     status: stable
-  - id: docker-sandboxes-env
-    product: docker-sandboxes
-    path: skills/docker-sandboxes-env
-    version: 0.1.0
-    status: experimental
   - id: docker-sandboxes-kits
     product: docker-sandboxes
     path: skills/docker-sandboxes-kits
-    version: 0.1.0
+    version: 1.0.9
     status: experimental
   - id: docker-agent-config
     product: docker-agent
     path: skills/docker-agent-config
-    version: 0.1.2
+    version: 0.1.3
     status: stable
   - id: docker-agent-run
     product: docker-agent
     path: skills/docker-agent-run
-    version: 0.1.2
+    version: 0.1.4
     status: stable
   - id: docker-agent-deploy
     product: docker-agent
     path: skills/docker-agent-deploy
-    version: 0.1.1
+    version: 0.1.5
     status: stable
   - id: docker-docs
     product: all
     path: skills/docker-docs
-    version: 0.1.0
+    version: 0.2.0
     status: experimental
   - id: docker-destructive-guardrails
     product: all
     path: skills/docker-destructive-guardrails
-    version: 0.1.0
+    version: 0.1.1
     status: stable

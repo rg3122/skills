@@ -4,6 +4,8 @@
 .claude/settings.local.json
 .sbx/
 .data/
+.skill-evals/
+.eval-judge/
 
 # Environment, credentials, and key material
 .env
@@ -58,3 +60,6 @@ tmp/
 temp/
 *.tmp
 *.swp
+
+# Generated distribution packages (scripts/claude_plugin.sh)
+dist/

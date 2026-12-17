@@ -2,7 +2,7 @@
 name: docker-sandboxes-network-credentials
 description: Use this skill when configuring what a Docker Sandboxes (`sbx`) sandbox can reach on the network or which credentials it authenticates with, even if the user just says they want to "let the agent call an internal API", "block all network access", "give the agent a GitHub token", or "use a private registry image for a sandbox". Covers `sbx policy init/allow/deny/ls/inspect/log/check/rm network` (global and per-sandbox egress rules, deny-over-allow precedence) and `sbx secret set/set-custom/ls/rm/import` (service secrets, dynamic secrets via --ref/--command, and registry pull credentials with their host-pulls-only-by-default injection scope).
 license: Apache-2.0
-compatibility: Standalone `sbx` CLI (not the legacy `docker sandbox` plugin wrapper). Source-verified against repository docker/sandboxes (github.com/docker/sandboxes) @ commit df5c96ba60484fa2c375469dbac912c205da6c37. Cross-checked against an installed sbx v0.42.0-503-g951b7f6d7 (commit 951b7f6d7f6bb260fac15077b607109ffe8ae012, older than the pinned source); no source-only differences were found for the commands this skill covers. `docker_help` does not cover standalone `sbx` syntax.
+compatibility: Standalone `sbx` CLI (not the legacy `docker sandbox` plugin wrapper). Source-verified against repository docker/sandboxes (github.com/docker/sandboxes) @ commit df5c96ba60484fa2c375469dbac912c205da6c37 and cross-checked against the v0.56.0 standalone CLI help. See references/sources.md for version-specific differences. `docker_help` does not cover standalone `sbx` syntax.
 ---
 
 # Docker Sandboxes: Network Policy & Credentials
@@ -37,10 +37,10 @@ Do not use this skill when:
   `sbx` before choosing commands.
 - The task is creating, reattaching to, or removing a sandbox itself — use
   `docker-sandboxes-lifecycle`.
-- The task is declaring secrets/registries/bindings inside a checked-in
-  `sbxenv.yaml` file — use `docker-sandboxes-env` for the file format (this
-  skill's rules on precedence and injection scope still apply to what that
-  file provisions).
+- The task is the file format for declaring secrets/registries/bindings
+  inside a checked-in `sbxenv.yaml` file — no skill in this catalog owns it;
+  use `docker-docs` for the format (this skill's rules on precedence and
+  injection scope still apply to what that file provisions).
 - The task is declaring a kit's own `credentials:`/`permissions.network:`
   block in a `spec.yaml` — use `docker-sandboxes-kits` for the schema (this
   skill's model of what those declarations mean at runtime still applies).
@@ -54,14 +54,15 @@ Do not use this skill when:
   is the recommended starting point (typical dev traffic — AI services,
   package registries — allowed). This is a one-time setup.
 - **`sbx policy reset` is destructive: it deletes the entire local policy
-  store and stops the daemon and every currently running sandbox.** The
-  daemon restarts on the next daemon-backed command. It is not a lightweight way to "start over" or a
-  routine diagnostic step — never propose it as a first troubleshooting
-  move for a single misbehaving rule. Use targeted `sbx policy rm network`
-  (by `--id` or `--resource`) to remove one rule instead; reserve
-  `sbx policy reset` for when the policy store itself needs to be rebuilt
-  from scratch, and warn the user that it will stop running sandboxes
-  before running it.
+  store and restarts the daemon immediately.** Running sandboxes are stopped
+  when the daemon shuts down, and an interactive terminal is then prompted to
+  choose a new global network policy. It is not a lightweight way to "start
+  over" or a routine diagnostic step — never propose it as a first
+  troubleshooting move for a single misbehaving rule. Use targeted
+  `sbx policy rm network` (by `--id` or `--resource`) to remove one rule
+  instead; reserve `sbx policy reset` for when the policy store itself needs
+  to be rebuilt from scratch, and warn the user that it will stop running
+  sandboxes before running it.
 - Add rules with `sbx policy allow network RESOURCES` /
   `sbx policy deny network RESOURCES`. `RESOURCES` is a comma-separated list
   of exact hosts, `*.example.com` single-label wildcards, `**.example.com`
@@ -73,8 +74,11 @@ Do not use this skill when:
   sbx policy deny network ads.example.com
   ```
 - **Deny always wins over allow** for the same hostname/CIDR when both
-  match. An allowed hostname is not checked against CIDR deny rules for its
-  resolved IP.
+  match. A direct connection to an allowed hostname is also checked against
+  CIDR rules for its resolved IP address, and a deny on either takes
+  precedence. Connections through an upstream proxy that resolves the
+  hostname are checked by hostname only. Do not assume the resolved-IP CIDR
+  check applies to that proxy path.
 - A rule applies globally by default. Pass `--sandbox NAME` to scope it to
   one sandbox's local policy instead:
   ```bash
@@ -114,9 +118,22 @@ Do not use this skill when:
   secret; the proxy substitutes the real value on requests to the domains
   the matching kit/binding declares.
   ```bash
-  sbx secret set github                       # interactive
-  printf '%s' "$ANTHROPIC_API_KEY" | sbx secret set anthropic
+  sbx secret set github                       # global by default: every sandbox can use it
+  sbx secret set github --sandbox my-sandbox  # scoped to one sandbox
   ```
+  A service secret is **global by default** — available to every sandbox —
+  so add `--sandbox NAME` whenever only one sandbox should authenticate
+  with it; when recommending a scoped secret, say explicitly that without
+  the flag it would be global. And when explaining this flow, qualify the
+  exposure guarantee:
+  sentinel masking keeps the raw value out of the sandbox **unless** the
+  kit uses OAuth passthrough (see below), so never promise unconditionally
+  that the agent cannot see the token.
+  Prefer the interactive prompt so the value never lands in shell history,
+  and have the user run it in their own terminal. The user supplies the
+  value; never put it in a command you run (it would pass through your
+  context and transcript), and never read it from their environment, files,
+  or other tools' credential stores on their behalf.
   **Storing a secret does not grant network access.** Egress is governed
   separately by `sbx policy`; check the target domain in the intended scope
   before debugging authentication:
@@ -140,7 +157,7 @@ Do not use this skill when:
   resolution/cache policy (default `55m`, or `on-demand`).
   ```bash
   sbx secret set anthropic --ref 'op://Private/Anthropic/api-key'
-  sbx secret set github --command 'gh auth token'
+  sbx secret set github --command '/absolute/path/to/YOUR_TOKEN_HELPER'
   ```
   **`--command` and `--ref` are resolved on the host, with your own
   privileges, and treated as trusted execution** — never point `--command`
@@ -163,6 +180,8 @@ Do not use this skill when:
   `OPENAI_API_KEY`, `GH_TOKEN`) into the global store, prompting per entry
   unless `--all`/`--force`. A service with an OAuth token already configured
   is skipped — OAuth takes precedence at runtime over an imported API key.
+  Because it reads the user's host environment, leave running it to the user
+  rather than running it on their behalf.
 
 ### Registry credentials: host-pulls-only by default, two distinct injection scopes
 
@@ -171,8 +190,11 @@ Do not use this skill when:
   to pull private template images and kit artifacts. **Unlike service
   secrets, registry credentials are host-only by default: they authenticate
   pulls on the host and are never injected into any sandbox.**
+  `--registry` only reads the token from stdin, so hand the command to the
+  user to run in their own terminal; `read -rs` (bash/zsh) keeps the token
+  off screen and out of shell history:
   ```bash
-  gh auth token | sbx secret set --registry ghcr.io --password-stdin
+  read -rs REGISTRY_TOKEN && printf '%s' "$REGISTRY_TOKEN" | sbx secret set --registry ghcr.io --password-stdin; unset REGISTRY_TOKEN
   ```
 - **`--all-sandboxes` and `--sandbox` widen this differently — do not
   confuse them:**
@@ -183,8 +205,8 @@ Do not use this skill when:
     only**.
   - Neither flag: host-pulls-only, injected nowhere.
   ```bash
-  gh auth token | sbx secret set --all-sandboxes --registry ghcr.io --password-stdin
-  gh auth token | sbx secret set --sandbox my-sandbox --registry ghcr.io --password-stdin
+  read -rs REGISTRY_TOKEN && printf '%s' "$REGISTRY_TOKEN" | sbx secret set --all-sandboxes --registry ghcr.io --password-stdin; unset REGISTRY_TOKEN
+  read -rs REGISTRY_TOKEN && printf '%s' "$REGISTRY_TOKEN" | sbx secret set --sandbox my-sandbox --registry ghcr.io --password-stdin; unset REGISTRY_TOKEN
   ```
 - For a registry whose Bearer auth endpoint lives on a different hostname
   than the registry itself, pass `--registry-auth-endpoint` naming the exact
@@ -207,9 +229,9 @@ Do not use this skill when:
 
 - For creating, reattaching to, and removing the sandboxes these policies
   and secrets apply to, use `docker-sandboxes-lifecycle`.
-- For declaring `secrets:`/`registries:`/`bindings:` inside a checked-in
+- For the format of `secrets:`/`registries:`/`bindings:` inside a checked-in
   `sbxenv.yaml` file that provisions them at environment-create time, use
-  `docker-sandboxes-env`.
+  `docker-docs`; no skill in this catalog owns that file.
 - For a kit's own `credentials:` and `permissions.network:` declarations
   (what a kit *asks for*, as opposed to what the user has *approved*), use
   `docker-sandboxes-kits`.
