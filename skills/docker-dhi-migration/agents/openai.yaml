@@ -1,0 +1,6 @@
+interface:
+  display_name: Docker Hardened Images Migration
+  short_description: Migrate Dockerfiles to Docker Hardened Images and verify compatibility.
+  default_prompt: Help me migrate this Dockerfile to Docker Hardened Images and verify application behavior.
+policy:
+  allow_implicit_invocation: true

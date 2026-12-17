@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 import unittest
 import xml.etree.ElementTree as ET
@@ -15,52 +16,48 @@ from manifests import (
 
 
 class ClaudeMarketplaceControlsTests(unittest.TestCase):
-    classification = {
-        "object_acted_on": "code",
-        "work_department": "engineering",
-        "industry": "software development",
-        "life_area": "work",
-        "subject": "container development",
-    }
-
     def test_checked_in_manifests(self):
         root = Path(__file__).resolve().parent.parent / ".claude-plugin"
         marketplace = json.loads((root / "marketplace.json").read_text(encoding="utf-8"))
         plugin = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(validate_claude_marketplace_controls(marketplace, plugin), [])
-        self.assertEqual(marketplace["plugins"][0]["classification"], self.classification)
-        self.assertNotIn("category", marketplace["plugins"][0])
+        self.assertEqual(marketplace["plugins"][0]["category"], "development")
+        self.assertNotIn("classification", marketplace["plugins"][0])
         self.assertNotIn("category", plugin)
 
-    def test_each_entry_requires_five_non_empty_string_fields(self):
-        marketplace = {"plugins": [{"classification": self.classification.copy()}, {"classification": {}}]}
+    def test_category_must_be_valid_string(self):
+        marketplace = {"plugins": [{"category": "development"}, {"category": ""}]}
         errors = validate_claude_marketplace_controls(marketplace, {})
-        self.assertEqual(len(errors), 5)
-        self.assertTrue(all("plugins[1].classification" in error for error in errors))
-        marketplace["plugins"][1]["classification"] = self.classification | {"industry": "  ", "subject": 4}
-        errors = validate_claude_marketplace_controls(marketplace, {})
-        self.assertEqual(len(errors), 2)
-        self.assertTrue(any(".industry" in error for error in errors))
-        self.assertTrue(any(".subject" in error for error in errors))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("plugins[1].category must be a non-empty string", errors[0])
 
-    def test_missing_classification_and_deprecated_category(self):
-        marketplace = {"plugins": [{"category": "workflow"}]}
+    def test_missing_category(self):
+        marketplace = {"plugins": [{}]}
+        errors = validate_claude_marketplace_controls(marketplace, {})
+        self.assertEqual(len(errors), 1)
+        self.assertIn("missing required field: category", errors[0])
+
+    def test_unknown_category_warns(self):
+        marketplace = {"plugins": [{"category": "unknown-category"}]}
+        errors = validate_claude_marketplace_controls(marketplace, {})
+        self.assertEqual(len(errors), 1)
+        self.assertIn("not a known category", errors[0])
+
+    def test_classification_is_rejected(self):
+        marketplace = {"plugins": [{"category": "development", "classification": {"foo": "bar"}}]}
+        errors = validate_claude_marketplace_controls(marketplace, {})
+        self.assertEqual(len(errors), 1)
+        self.assertIn("unsupported field: classification", errors[0])
+
+    def test_category_in_plugin_json_is_deprecated(self):
+        marketplace = {"plugins": [{"category": "development"}]}
         errors = validate_claude_marketplace_controls(marketplace, {"category": "workflow"})
-        self.assertEqual(len(errors), 3)
-        self.assertTrue(any("plugins[0].classification must be an object" in error for error in errors))
-        self.assertTrue(any("plugin.json has deprecated field: category" in error for error in errors))
-        self.assertTrue(any("plugins[0] has deprecated field: category" in error for error in errors))
-
-    def test_marketplace_category_is_rejected_even_with_valid_classification(self):
-        marketplace = {"plugins": [{"classification": self.classification, "category": "workflow"}]}
-        self.assertEqual(
-            validate_claude_marketplace_controls(marketplace, {}),
-            [".claude-plugin/marketplace.json plugins[0] has deprecated field: category"],
-        )
+        self.assertEqual(len(errors), 1)
+        self.assertIn("plugin.json has deprecated field: category", errors[0])
 
 
 class ClaudePluginIconTests(unittest.TestCase):
-    def test_checked_in_icon_is_plain_square_docker_mark(self):
+    def test_checked_in_icon_is_docker_tile(self):
         root = Path(__file__).resolve().parent.parent
         plugin = json.loads((root / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(plugin["icon"], "./.claude-plugin/docker.svg")
@@ -70,20 +67,47 @@ class ClaudePluginIconTests(unittest.TestCase):
         text = content.decode("utf-8")
         self.assertTrue(text.startswith("<svg "))
         self.assertNotRegex(text, r"(?i)<!|<\?|\b(?:xmlns:|xlink:|url\s*\(|(?:href|on[a-z]+)\s*=)")
+        # No <style>: directory icon validation rejects it.
+        self.assertNotIn("<style", text)
 
         svg = ET.fromstring(content)
         self.assertEqual(svg.tag, "{http://www.w3.org/2000/svg}svg")
-        self.assertEqual(svg.attrib, {"width": "340", "height": "340", "viewBox": "0 -36 340 340"})
-        self.assertEqual(len(svg), 1)
-        path = svg[0]
+        self.assertEqual(svg.attrib, {"width": "340", "height": "340", "viewBox": "0 0 340 340"})
+        self.assertEqual(len(svg), 2)
+        tile, path = svg
+        # The 2026 Docker tile: the black whale on a full-bleed #6172FF square, which reads on
+        # light and dark hosts alike.
+        self.assertEqual(tile.tag, "{http://www.w3.org/2000/svg}rect")
+        self.assertEqual(tile.attrib, {"width": "340", "height": "340", "fill": "#6172FF"})
         self.assertEqual(path.tag, "{http://www.w3.org/2000/svg}path")
         self.assertEqual(len(path), 0)
-        self.assertEqual(set(path.attrib), {"d", "fill"})
-        self.assertEqual(path.attrib["fill"], "#2560ff")
-        self.assertTrue(path.attrib["d"].startswith("M334,110.1"))
+        self.assertEqual(set(path.attrib), {"d", "fill", "transform"})
+        self.assertEqual(path.attrib["fill"], "#101010")
+        self.assertTrue(path.attrib["d"].startswith("M1077.76,0c"))
+        # Same geometry as the 2026 tile export (512 px: whale box from 120.5, 166, scale 0.2485):
+        # the whale is about 61% of the tile wide and centered on its mass, so its box sits a
+        # little right of and below center because of the tail.
+        tx, ty, scale = (
+            float(v) for v in re.fullmatch(
+                r"translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)", path.attrib["transform"]
+            ).groups()
+        )
+        self.assertAlmostEqual(scale / 340, 0.2485 / 512, delta=1e-6)
+        self.assertAlmostEqual(tx / 340, 120.5 / 512, delta=0.001)
+        self.assertAlmostEqual(ty / 340, 166 / 512, delta=0.001)
+        self.assertGreaterEqual(tx, 0)
+        self.assertLessEqual(tx + 1251.74 * scale, 340.01)
         self.assertFalse((svg.text or "").strip())
+        self.assertFalse((tile.tail or "").strip())
         self.assertFalse((path.text or "").strip())
         self.assertFalse((path.tail or "").strip())
+
+    def test_resources_icon_matches_plugin_icon(self):
+        root = Path(__file__).resolve().parent.parent
+        self.assertEqual(
+            (root / "resources/docker.svg").read_bytes(),
+            (root / ".claude-plugin/docker.svg").read_bytes(),
+        )
 
 
 class ClaudePluginListingLinkTests(unittest.TestCase):

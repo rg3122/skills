@@ -1,4 +1,5 @@
 import pathlib
+import re
 import unittest
 
 
@@ -48,17 +49,37 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn('-v "{{.ROOT_DIR}}:/work:ro"', taskfile)
         self.assertNotIn("check_external_links.py", CI_SCRIPT)
 
+    def test_marketplace_validation_runs_strict_on_every_pull_request(self):
+        job = WORKFLOW[WORKFLOW.index("  marketplace-validation:"):]
+        self.assertRegex(job, r'CLAUDE_CODE_VERSION: "\d+\.\d+\.\d+"')
+        self.assertIn("--ignore-scripts", job)
+        self.assertIn("persist-credentials: false", job)
+        self.assertIn("run: claude plugin validate . --strict --profile directory", job)
+        # The release plan job must run the same check with the same pinned version
+        release = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+        plan = release[release.index("  plan:"):release.index("\n  tag:")]
+        self.assertIn("run: claude plugin validate . --strict --profile directory", plan)
+        self.assertIn("--ignore-scripts", plan)
+        version = re.search(r'CLAUDE_CODE_VERSION: "(\d+\.\d+\.\d+)"', job).group(1)
+        self.assertIn(f'CLAUDE_CODE_VERSION: "{version}"', plan)
+        # Manifest-only changes must not trigger live evals, which never read them
+        evals = (REPO_ROOT / ".github" / "workflows" / "skill-evals.yml").read_text()
+        self.assertNotIn("plugin validate", evals)
+        for path in (".claude-plugin", ".codex-plugin", ".agents/"):
+            self.assertNotIn(path, evals)
+
     def test_python_dependency_is_fully_pinned(self):
         requirements_in = (REPO_ROOT / "scripts" / "requirements.in").read_text()
         requirements = (REPO_ROOT / "scripts" / "requirements.txt").read_text()
         taskfile = (REPO_ROOT / "Taskfile.yml").read_text()
         install = "pip install -q --require-hashes -r scripts/requirements.txt"
 
-        self.assertEqual(requirements_in, "PyYAML==6.0.3\n")
-        self.assertIn("pyyaml==6.0.3", requirements)
+        pin = re.fullmatch(r"PyYAML==(\d+\.\d+\.\d+)\n", requirements_in)
+        self.assertIsNotNone(pin, "requirements.in must pin exactly one PyYAML version")
+        self.assertIn(f"pyyaml=={pin.group(1)} \\\n", requirements)
         self.assertIn("--hash=sha256:", requirements)
         self.assertIn(install, CI_SCRIPT)
-        self.assertEqual(taskfile.count(install), 5)
+        self.assertEqual(taskfile.count(install), 7)  # 6 tasks incl. eval:discovery + release:prepare
         self.assertNotIn("pip install -q pyyaml", CI_SCRIPT + taskfile)
 
 

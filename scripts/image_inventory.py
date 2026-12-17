@@ -15,7 +15,8 @@ IMAGE = re.compile(r"^(?:[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-
 FROM = re.compile(r"^FROM\s+(?:(?:--platform=\S+)\s+)?(\S+)(?:\s+AS\s+(\S+))?\s*(?:#.*)?$", re.I)
 SYNTAX = re.compile(r"^#\s*syntax\s*=\s*(\S+)", re.I)
 COPY = re.compile(r"^COPY\s+.*?--from=(\S+)", re.I)
-COMPOSE = re.compile(r"^image:\s*['\"]?([^\s'\"#]+)", re.I)
+# Compose keys are case-sensitive; CLI output such as "Image:" is not YAML config.
+COMPOSE = re.compile(r"^image:\s*['\"]?([^\s'\"#]+)")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})([^`~]*)$")
 # Only named public registries have a live verifier. Other references are still inventoried.
 FICTIONAL = {"myapp", "example", "app", "your-image", "your-app"}
@@ -30,8 +31,9 @@ class Occurrence:
 
 def eligible(path: str) -> bool:
     parts = Path(path).parts
-    if path.startswith("evals/"):
-        return len(parts) == 2 and path.endswith(".md") and path != "evals/README.md"
+    if parts and parts[0] == "evals":
+        # Per-skill evaluation material (evals/<skill>/...), not the evals/ guide itself
+        return len(parts) >= 3 and path.endswith(".md")
     if len(parts) < 3 or parts[0] != "skills":
         return False
     return (path.endswith(".md") or parts[-1].startswith("Dockerfile")
@@ -39,8 +41,9 @@ def eligible(path: str) -> bool:
 
 
 def files(root: Path) -> list[str]:
-    return sorted(p.relative_to(root).as_posix() for directory in ("skills", "evals")
-                  for p in (root / directory).rglob("*") if p.is_file() and not p.is_symlink()
+    candidates = [*(root / "skills").rglob("*"), *(root / "evals").rglob("*.md")]
+    return sorted(p.relative_to(root).as_posix() for p in candidates
+                  if p.is_file() and not p.is_symlink()
                   and eligible(p.relative_to(root).as_posix()))
 
 
